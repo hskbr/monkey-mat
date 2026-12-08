@@ -1,7 +1,7 @@
 # Macaco Pulador — projeto Vite + Phaser 3
 
-Código-fonte do jogo. A versão publicada no GitHub Pages está em
-`../docs/index.html` (build autocontido, testado).
+Código-fonte do jogo. A versão publicada no GitHub Pages é a build
+deste projeto, copiada para `../docs/` (`index.html` + `assets/`).
 
 ```bash
 npm install
