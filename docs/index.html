@@ -422,24 +422,52 @@
     </div>
 
     <script>
-      // Rede de segurança do botão "Nova partida": este handler é registrado
-      // ANTES do script do jogo, então o botão nunca fica morto. Se o jogo
-      // (Phaser/cena) ainda não tiver carregado — ou o reinício falhar — o
-      // clique recarrega a página e a partida nova carrega do zero.
+      // Botão "Nova partida": este handler é registrado ANTES do script do
+      // jogo, então o botão responde desde o primeiro instante. Ele NUNCA
+      // recarrega a página: se o jogo ainda estiver carregando, o clique
+      // fica em espera e a partida nova começa sozinha assim que a cena
+      // fica pronta. (Recarregar a página no meio do carregamento era o
+      // que fazia o jogo "não carregar" ao tocar em Nova partida: cada
+      // toque reiniciava o carregamento de ~2 MB de arquivos do zero.)
       (function () {
         var btn = document.getElementById('btn-restart');
         var feedback = document.getElementById('q-feedback');
+        var waiting = false;
+        var waitTimer = null;
+        var waitedMs = 0;
+
+        function setFeedback(text, kind) {
+          if (!feedback) return;
+          feedback.textContent = text;
+          feedback.className = 'feedback' + (kind ? ' ' + kind : '');
+        }
+        function stopWaiting() {
+          waiting = false;
+          waitedMs = 0;
+          if (waitTimer) { window.clearInterval(waitTimer); waitTimer = null; }
+          btn.disabled = false;
+          btn.textContent = '↻ Nova partida';
+        }
+        function tryRestart() {
+          if (typeof window.__monkeyRestart !== 'function') return false;
+          try { return !!window.__monkeyRestart(); } catch (err) { return false; }
+        }
         btn.addEventListener('click', function () {
-          if (typeof window.__monkeyRestart === 'function' && window.__monkeyRestart()) return;
-          btn.textContent = '↻ Carregando…';
-          window.location.reload();
+          if (tryRestart()) { stopWaiting(); return; }
+          if (waiting) return;
+          waiting = true;
+          btn.disabled = true;
+          btn.textContent = 'Carregando o jogo…';
+          setFeedback('O jogo ainda está carregando — a nova partida começa sozinha assim que ele ficar pronto.', '');
+          waitTimer = window.setInterval(function () {
+            waitedMs += 250;
+            if (tryRestart()) { stopWaiting(); return; }
+            if (waitedMs >= 20000) {
+              stopWaiting();
+              setFeedback('O jogo demorou demais para carregar. Confira a conexão e toque em "Nova partida" para tentar de novo.', 'bad');
+            }
+          }, 250);
         });
-        window.setTimeout(function () {
-          if (!window.__monkeyGameReady && feedback) {
-            feedback.textContent = 'O jogo ainda não carregou. Toque em "Nova partida" para carregar de novo.';
-            feedback.className = 'feedback bad';
-          }
-        }, 9000);
       })();
     </script>
 
@@ -815,6 +843,14 @@
               var scene = this;
               sceneRef = scene;
               window.__monkeyGameReady = true;
+              if (window.__monkeyForceReset) {
+                // Cena reiniciada pelo botão "Nova partida": zera a partida.
+                window.__monkeyForceReset = false;
+                score = 0;
+                hits = 0;
+                round = 0;
+                streak = 0;
+              }
               makeGameTextures(scene);
 
               scene.physics.world.setBounds(0, 0, WORLD_W, WORLD_H + 200);
@@ -1002,25 +1038,34 @@
           }
         };
 
-        var game = new Phaser.Game(config);
-
         // Ponte para o botão "Nova partida": o handler do botão vive num
-        // script separado, registrado antes deste, para o botão funcionar
-        // mesmo se o jogo demorar ou falhar ao carregar. Retorna false
-        // quando a cena ainda não está pronta (aí o handler recarrega a
-        // página) e true quando a partida nova foi montada.
+        // script separado, registrado antes deste. Retorna false enquanto a
+        // cena não está pronta (o handler aguarda e tenta de novo, sem
+        // recarregar a página) e true quando a partida nova foi montada.
+        // Se o reinício no lugar falhar, reinicia só a cena do Phaser —
+        // os arquivos já estão em cache, então a partida nova monta na
+        // hora, sem baixar nada de novo.
         window.__monkeyRestart = function () {
           if (!sceneRef || !sceneRef.player) return false;
           try {
             sceneRef.time.removeAllEvents();
             resetMatch(sceneRef);
           } catch (err) {
-            return false;
+            try {
+              window.__monkeyForceReset = true;
+              sceneRef.scene.restart();
+            } catch (err2) {
+              return false;
+            }
           }
-          var canvas = document.querySelector('#game canvas');
-          if (canvas) { canvas.setAttribute('tabindex', '0'); canvas.focus({ preventScroll: true }); }
+          try {
+            var canvas = document.querySelector('#game canvas');
+            if (canvas) { canvas.setAttribute('tabindex', '0'); canvas.focus({ preventScroll: true }); }
+          } catch (err3) { /* o foco no canvas é opcional */ }
           return true;
         };
+
+        var game = new Phaser.Game(config);
 
         var touchButtons = document.querySelectorAll('.touch-controls button[data-dir]');
         touchButtons.forEach(function (btn) {
